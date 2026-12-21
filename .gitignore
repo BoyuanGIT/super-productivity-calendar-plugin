@@ -1,0 +1,20 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Local caches, logs, test outputs & IDE/agent config
+.tmp/
+.logs/
+.acceptance-profile/
+.claude/
+test-results/
+playwright-report/
+**/__pycache__/
+
+# Local notes, tests & machine-specific scripts
+AGENTS.md
+日常使用反馈.md
+scripts/native-smoke.mjs
+scripts/native-view-restart.mjs
+tests/
+playwright.config.ts

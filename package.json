@@ -1,0 +1,46 @@
+{
+  "name": "super-productivity-calendar-plugin",
+  "version": "0.2.15",
+  "private": true,
+  "type": "module",
+  "description": "A personal calendar workspace for Super Productivity",
+  "license": "MIT",
+  "scripts": {
+    "quiet": "node scripts/quiet.mjs",
+    "checkFile": "node scripts/check-file.mjs",
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/serve.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests scripts *.mjs",
+    "format": "prettier --write src tests scripts *.json *.md *.mjs",
+    "format:check": "prettier --check src tests scripts *.json *.md *.mjs",
+    "test": "tsx --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "test:native": "node scripts/native-smoke.mjs",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build"
+  },
+  "dependencies": {
+    "@fullcalendar/core": "6.1.19",
+    "@fullcalendar/daygrid": "6.1.19",
+    "@fullcalendar/interaction": "6.1.19",
+    "@fullcalendar/timegrid": "6.1.19",
+    "lucide": "^0.468.0",
+    "rrule": "2.8.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@playwright/test": "^1.56.1",
+    "@super-productivity/plugin-api": "20.3.2",
+    "@types/node": "^22.19.0",
+    "esbuild": "^0.25.12",
+    "eslint": "^9.39.1",
+    "globals": "^16.5.0",
+    "markdown-it": "14.1.0",
+    "markdown-it-footnote": "3.0.3",
+    "markdownlint-cli2": "0.20.0",
+    "prettier": "^3.6.2",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.46.0"
+  }
+}
