@@ -1,4 +1,4 @@
-import type { Settings } from './types';
+import type { Settings } from '../types';
 
 export const INBOX_ID = 'INBOX_PROJECT';
 export const TODAY_ID = 'TODAY';

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openFiltersTab } from './helpers';
 
 async function snapshot(page: Page) {
   return page.evaluate(() => window.__calendarDebug!.snapshot!());
@@ -102,6 +103,7 @@ test('project picker search and cancellation leave the task draft unchanged', as
 test('inbox is separate and project/tag filters never change placements', async ({
   page,
 }) => {
+  await openFiltersTab(page);
   await expect(page.locator('#project-list [data-project=INBOX_PROJECT]')).toHaveCount(0);
   await expect(page.locator('#primary-filters [data-project=INBOX_PROJECT]')).toHaveText(
     '收件箱',
@@ -110,11 +112,13 @@ test('inbox is separate and project/tag filters never change placements', async 
     () => window.__calendarDebug!.items().find((i) => i.id === 'demo-8')!.start,
   );
   await page.locator('[data-tag=focus]').click();
+  await expect(page.locator('#filter-dot')).toBeVisible();
   await expect(page.locator('[data-item-id=demo-13]')).toHaveCount(0);
   await expect(page.locator('[data-item-id=demo-8]').first()).toBeVisible();
   await page.locator('#project-list [data-project=work]').click();
   await expect(page.locator('[data-item-id=demo-9]')).toHaveCount(0);
   await page.locator('[data-action=all-tasks]').click();
+  await expect(page.locator('#filter-dot')).toBeHidden();
   await expect(page.locator('[data-item-id=demo-9]').first()).toBeVisible();
   expect(
     await page.evaluate(
@@ -145,16 +149,19 @@ test('host working hours are read-only and enable flags are reflected live', asy
   await expect(page.locator('.host-schedule')).toContainText('未启用');
 });
 
-test('grid interval, line style, color and width persist independently from snapping', async ({
+test('grid interval, minor line style (including none), composite HEX color and width persist', async ({
   page,
 }) => {
   const before = (await snapshot(page)).globalConfig;
   await page.locator('[data-action=settings]').click();
+  await expect(page.locator('[name=weekends]')).toHaveCount(0);
+  await page.locator('[name=gridMinutes]').selectOption('60');
+  await expect(page.locator('[name=gridStyle]')).toBeDisabled();
   await page.locator('[name=gridMinutes]').selectOption('15');
+  await expect(page.locator('[name=gridStyle]')).toBeEnabled();
   await page.locator('[name=snapMinutes]').selectOption('5');
-  await page.locator('[name=gridStyle]').selectOption('solid');
+  await page.locator('[name=gridStyle]').selectOption('none');
   await page.locator('[name=gridWidth]').fill('2');
-  await page.locator('[name=useGridColor]').check();
   await page.locator('[name=gridColor]').fill('#b2bcc7');
   await page.locator('#settings-form button[type=submit]').click();
   await expect(page.locator('#settings-dialog')).not.toBeVisible();
@@ -165,14 +172,22 @@ test('grid interval, line style, color and width persist independently from snap
       width: getComputedStyle(node).borderTopWidth,
       color: getComputedStyle(node).borderTopColor,
     }));
+  const minorStyle = await page
+    .locator('.fc-timegrid-slot-lane.fc-timegrid-slot-minor')
+    .first()
+    .evaluate((node) => getComputedStyle(node).borderTopStyle);
   expect(style.width).toBe('2px');
   expect(style.color).toBe('rgb(178, 188, 199)');
+  expect(minorStyle).toBe('none');
   expect((await snapshot(page)).globalConfig).toEqual(before);
   await page.reload();
   await page.locator('[data-action=settings]').click();
   await expect(page.locator('[name=gridMinutes]')).toHaveValue('15');
   await expect(page.locator('[name=snapMinutes]')).toHaveValue('5');
+  await expect(page.locator('[name=gridStyle]')).toHaveValue('none');
   await expect(page.locator('[name=gridColor]')).toHaveValue('#b2bcc7');
+  await page.locator('[data-action=reset-grid-color]').click();
+  await expect(page.locator('[name=gridColor]')).toHaveValue('');
 });
 
 test('hour text is centered on the exact task start boundary', async ({ page }) => {
@@ -271,6 +286,7 @@ test('English and Chinese choices update all navigation and persist', async ({
   await expect(page.locator('.brand > span')).toHaveText('Calendar');
   await expect(page).toHaveTitle('Calendar');
   await expect(page.locator('[data-action=today]')).toHaveText('Back to today');
+  await openFiltersTab(page);
   await expect(page.locator('[data-tag=""]')).toHaveText('All tags');
   await page.keyboard.press('n');
   await expect(page.locator('.picker-toggle')).toHaveText('No project (goes to Inbox)');
@@ -283,9 +299,7 @@ test('English and Chinese choices update all navigation and persist', async ({
   await expect(page.locator('.brand > span')).toHaveText('日历');
   await expect(page).toHaveTitle('日历');
   await expect(page.locator('[data-action=arrange]')).toHaveCount(0);
-  await expect(page.locator('.fc-timegrid-axis-cushion')).toContainText([
-    '未安排具体时间的任务',
-  ]);
+  await expect(page.locator('.fc-timegrid-axis-cushion')).toContainText(['未定时刻']);
 });
 
 test('a remote tag edit is not overwritten by a stale task draft', async ({ page }) => {
@@ -445,4 +459,164 @@ test('DATA_CHANGED refreshes tasks without reloading synced layout keys', async 
   );
   const readsAfter = await page.evaluate(() => window.__calendarDebug!.syncReads!());
   expect(readsAfter).toBe(readsBefore);
+});
+
+test('task dialog syncs start time, end time and estimate, hides repeat on new task, and labels buttons clearly', async ({
+  page,
+}) => {
+  await page.keyboard.press('n');
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  await expect(page.locator('#task-form [data-action=series]')).toHaveCount(0);
+  await page.locator('#task-form [name=time]').fill('10:00');
+  await page.locator('#task-form [name=endTime]').fill('11:20');
+  await expect(page.locator('#task-form [name=estimate]')).toHaveValue('80');
+  await page.locator('#task-form [name=time]').fill('13:00');
+  await expect(page.locator('#task-form [name=endTime]')).toHaveValue('14:20');
+  await page.locator('#task-form [name=estimate]').fill('45');
+  await expect(page.locator('#task-form [name=endTime]')).toHaveValue('13:45');
+  await page.locator('#task-form [name=title]').fill('起止联动验收');
+  await page.locator('#task-form button[type=submit]').click();
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  const created = Object.values((await snapshot(page)).tasks).find(
+    (entry) => entry.title === '起止联动验收',
+  )!;
+  expect(created.timeEstimate).toBe(45 * 60_000);
+
+  await page.locator(`[data-item-id="${created.id}"] .event-title`).first().click();
+  await expect(page.locator('#task-form [data-action=series]')).toBeVisible();
+  await expect(page.locator('#task-form [data-action=native]')).toContainText('任务详情');
+  await expect(page.locator('#task-form [data-action=complete]')).toContainText(
+    '完成任务',
+  );
+  await page.locator('#task-form [data-action=complete]').click();
+  await page.locator(`[data-item-id="${created.id}"] .event-title`).first().click();
+  await expect(page.locator('#task-form [data-action=complete]')).toContainText(
+    '取消完成',
+  );
+});
+
+test('switching density between comfortable and compact keeps tasks aligned immediately and keeps settings footer frozen', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 620 });
+  await page.locator('[data-view=day]').click();
+  await page.locator('[data-action=settings]').click();
+  const footer = page.locator('#settings-dialog .dialog-footer');
+  const body = page.locator('#settings-dialog .dialog-body');
+  const footerBefore = (await footer.boundingBox())!;
+  expect(footerBefore.y + footerBefore.height).toBeLessThanOrEqual(620);
+  await body.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  const footerAfter = (await footer.boundingBox())!;
+  expect(Math.abs(footerAfter.y - footerBefore.y)).toBeLessThan(1);
+
+  await page.locator('[name=density]').selectOption('compact');
+  await page.locator('#settings-form button[type=submit]').click();
+  await expect(page.locator('#settings-dialog')).toBeHidden();
+  const event = page.locator('[data-item-id=demo-8]').first();
+  const lane09 = page.locator('.fc-timegrid-slot-lane[data-time="09:00:00"]');
+  await expect(async () => {
+    const evBox = (await event.boundingBox())!;
+    const laneBox = (await lane09.boundingBox())!;
+    expect(Math.abs(evBox.y - laneBox.y)).toBeLessThan(2);
+  }).toPass();
+});
+
+test('drag-selecting right after an off-grid task (10:00-10:20) docks the new start to 10:20', async ({
+  page,
+}) => {
+  await page.locator('[data-view=day]').click();
+  await page.evaluate(async () => {
+    const base = new Date();
+    base.setHours(10, 0, 0, 0);
+    await window.__calendarDebug!.mutateTask!('demo-8', {
+      dueWithTime: base.getTime(),
+      timeEstimate: 20 * 60_000,
+    });
+    await window.__calendarDebug!.mutateTask!('demo-9', {
+      dueDay: null,
+      dueWithTime: null,
+    });
+  });
+  await expect(
+    page.locator('[data-item-id=demo-8] .event-time-start').first(),
+  ).toHaveText('10:00');
+  await expect(page.locator('[data-item-id=demo-8] .event-time-end').first()).toHaveText(
+    ' - 10:20',
+  );
+  const lane10 = page.locator('.fc-timegrid-slot-lane[data-time="10:00:00"]');
+  const lane11 = page.locator('.fc-timegrid-slot-lane[data-time="11:00:00"]');
+  await lane10.scrollIntoViewIfNeeded();
+  const box10 = (await lane10.boundingBox())!;
+  const box11 = (await lane11.boundingBox())!;
+  const x = box10.x + box10.width - 40;
+  await page.mouse.move(x, box10.y + box10.height * 0.85);
+  await page.mouse.down();
+  await page.mouse.move(x, box11.y - 4, { steps: 10 });
+  await page.mouse.up();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  await expect(page.locator('#task-form [name=time]')).toHaveValue('10:20');
+  await expect(page.locator('#task-form [name=endTime]')).toHaveValue('11:00');
+  await expect(page.locator('#task-form [name=estimate]')).toHaveValue('40');
+});
+
+test('dragging an active calendar task back to the unplanned tray unschedules it, while completed tasks stay scheduled', async ({
+  page,
+}) => {
+  await page.locator('[data-view=day]').click();
+  const trayPane = page.locator('#sidebar-pane-tray');
+  const trayBox = (await trayPane.boundingBox())!;
+
+  // Active task -> drag back to tray unschedules it.
+  const active = page.locator('[data-item-id=demo-8]').first();
+  await active.scrollIntoViewIfNeeded();
+  const activeBox = (await active.locator('.event-title').boundingBox())!;
+  await page.mouse.move(activeBox.x + 20, activeBox.y + activeBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(trayBox.x + trayBox.width / 2, trayBox.y + 120, { steps: 14 });
+  await expect(trayPane).toHaveClass(/tray-drop-active/);
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await snapshot(page)).tasks['demo-8'].dueWithTime)
+    .toBeNull();
+  await expect(page.locator('.tray-task[data-task=demo-8]')).toBeVisible();
+
+  // Completed task -> dropping over tray does NOT unschedule it.
+  const done = page.locator('[data-item-id=demo-10]').first();
+  await done.scrollIntoViewIfNeeded();
+  const doneBefore = (await snapshot(page)).tasks['demo-10'].dueWithTime;
+  const doneBox = (await done.locator('.event-title').boundingBox())!;
+  await page.mouse.move(doneBox.x + 20, doneBox.y + doneBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(trayBox.x + trayBox.width / 2, trayBox.y + 120, { steps: 14 });
+  await expect(trayPane).not.toHaveClass(/tray-drop-active/);
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  expect((await snapshot(page)).tasks['demo-10'].dueWithTime).toBe(doneBefore);
+});
+
+test('settings layout aligns work/lunch on one row, display toggles on one row, and borderless color swatch + HEX', async ({
+  page,
+}) => {
+  await page.locator('[data-action=settings]').click();
+  const scheduleRows = page.locator('.host-schedule > div');
+  const workBox = (await scheduleRows.nth(0).boundingBox())!;
+  const lunchBox = (await scheduleRows.nth(1).boundingBox())!;
+  expect(Math.abs(workBox.y - lunchBox.y)).toBeLessThan(2);
+
+  const checkRows = page.locator('#settings-dialog .check-grid .check-row');
+  const doneToggle = (await checkRows.nth(0).boundingBox())!;
+  const previewToggle = (await checkRows.nth(1).boundingBox())!;
+  expect(Math.abs(doneToggle.y - previewToggle.y)).toBeLessThan(2);
+
+  const swatchBox = (await page.locator('.color-swatch-input').boundingBox())!;
+  const hexBox = (await page.locator('.color-hex-input').boundingBox())!;
+  expect(Math.abs(swatchBox.height - hexBox.height)).toBeLessThan(1);
+  expect(
+    await page
+      .locator('.color-combo')
+      .evaluate((node) => getComputedStyle(node).borderTopWidth),
+  ).toBe('0px');
+  await page.screenshot({ path: 'test-results/settings-polished.png' });
 });

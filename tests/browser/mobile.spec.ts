@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseView, openSettings } from './helpers';
-import { MOBILE_VIEW_MODE_KEY, VIEW_MODE_KEY } from '../../src/view-state';
+import { chooseView, openFiltersTab } from './helpers';
+import { MOBILE_VIEW_MODE_KEY, VIEW_MODE_KEY } from '../../src/core/view-state';
 
 test.use({
   viewport: { width: 390, height: 844 },
@@ -111,6 +111,7 @@ test('drawer has independent scrolling, a close target and a noninteractive back
   await page.locator('.sidebar [data-action=close-sidebar]').tap();
   await expect(page.locator('.sidebar')).not.toBeVisible();
   await page.locator('[data-action=sidebar-mobile]').tap();
+  await openFiltersTab(page);
   await page.locator('#project-list [data-project=design]').tap();
   await expect(page.locator('.sidebar')).not.toBeVisible();
   expect(
@@ -563,11 +564,11 @@ test('short selected tasks have distinct resize targets without changing visual 
   page,
 }) => {
   await open(page);
-  const event = page.locator('[data-item-id=demo-20]').first();
+  const event = page.locator('[data-item-id=demo-10]').first();
   await event.scrollIntoViewIfNeeded();
   const before = await page.evaluate(async () => ({
-    task: await window.__calendarDebug!.getTask('demo-20'),
-    item: window.__calendarDebug!.items().find((item) => item.id === 'demo-20'),
+    task: await window.__calendarDebug!.getTask('demo-10'),
+    item: window.__calendarDebug!.items().find((item) => item.id === 'demo-10'),
   }));
   const label = (await event.locator('.event-title').boundingBox())!;
   await touch(page, label.x + Math.min(35, label.width / 2), label.y + label.height / 2);
@@ -579,20 +580,19 @@ test('short selected tasks have distinct resize targets without changing visual 
   expect(bottom.height).toBeGreaterThanOrEqual(12);
   expect(
     await page.evaluate(async () => ({
-      task: await window.__calendarDebug!.getTask('demo-20'),
-      item: window.__calendarDebug!.items().find((item) => item.id === 'demo-20'),
+      task: await window.__calendarDebug!.getTask('demo-10'),
+      item: window.__calendarDebug!.items().find((item) => item.id === 'demo-10'),
     })),
   ).toEqual(before);
 });
 
-for (const theme of ['light', 'dark']) {
+for (const theme of ['light', 'dark'] as const) {
   test(`${theme}: phone modes and dialogs stay within narrow and keyboard-sized viewports`, async ({
     page,
   }) => {
+    await page.emulateMedia({ colorScheme: theme });
     await open(page);
-    await openSettings(page);
-    await page.locator('[name=theme]').selectOption(theme);
-    await page.locator('#settings-form button[type=submit]').tap();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     for (const mode of ['day', 'threeDay', 'week', 'month']) {
       await chooseView(page, mode);
       expect(

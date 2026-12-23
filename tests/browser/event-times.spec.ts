@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { chooseView } from './helpers';
 import type { Task } from '../../src/types';
-import { clockTime, MINUTE } from '../../src/dates';
+import { clockTime, MINUTE } from '../../src/core/dates';
 
 async function task(page: Page): Promise<Task> {
   return page.evaluate(async () => (await window.__calendarDebug!.getTask('demo-8'))!);

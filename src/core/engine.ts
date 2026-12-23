@@ -3,7 +3,6 @@ import type { Options } from 'rrule';
 import {
   addDays,
   atTime,
-  ceilToSlot,
   dayKey,
   daysBetween,
   MINUTE,
@@ -14,14 +13,12 @@ import {
 import type {
   CalendarItem,
   Interval,
-  Placement,
   PluginTaskRepeatCfg,
-  ResolvedLayout,
   ScheduleResult,
   Settings,
   StepShape,
   Task,
-} from './types';
+} from '../types';
 
 // rrule publishes ESM for bundlers and a CJS default namespace for Node.
 const { RRule } =
@@ -47,68 +44,11 @@ export function displayDuration(task: Pick<Task, 'timeEstimate'>, settings: Sett
   return task.timeEstimate > 0 ? task.timeEstimate : settings.fallbackMinutes * MINUTE;
 }
 
-export function placementMatches(
-  task: Task,
-  placement: Placement,
-  tasks: Map<string, Task>,
-): boolean {
-  return (
-    (task.dueWithTime || null) === placement.sourceTime &&
-    effectiveDay(task, tasks) === placement.sourceDay
-  );
-}
-
-export function workingIntervals(day: string, settings: Settings): Interval[] {
-  const date = parseDay(day);
-  if (!settings.weekends && [0, 6].includes(date.getDay())) return [];
-  const start = settings.workStart
-    ? atTime(day, settings.workStart)
-    : parseDay(day).getTime();
-  const end = settings.workEnd
-    ? atTime(day, settings.workEnd)
-    : parseDay(addDays(day, 1)).getTime();
-  if (end <= start) return [];
-  if (!settings.lunchStart || !settings.lunchEnd) return [{ start, end }];
-  const lunchStart = Math.max(start, atTime(day, settings.lunchStart));
-  const lunchEnd = Math.min(end, atTime(day, settings.lunchEnd));
-  if (lunchEnd <= lunchStart) return [{ start, end }];
-  return [
-    { start, end: lunchStart },
-    { start: lunchEnd, end },
-  ].filter((interval) => interval.end > interval.start);
-}
-
-export function firstAvailable(
-  duration: number,
-  windows: Interval[],
-  blockers: Interval[],
-  earliest: number,
-  snapMinutes: number,
-): Interval | null {
-  const sorted = blockers
-    .filter((block) => block.end > block.start)
-    .toSorted((a, b) => a.start - b.start || a.end - b.end);
-  for (const window of windows) {
-    let cursor = ceilToSlot(Math.max(window.start, earliest), snapMinutes);
-    for (const blocker of sorted) {
-      if (blocker.end <= cursor || blocker.start >= window.end) continue;
-      if (cursor + duration <= Math.min(blocker.start, window.end))
-        return { start: cursor, end: cursor + duration };
-      cursor = ceilToSlot(Math.max(cursor, blocker.end), snapMinutes);
-      if (cursor >= window.end) break;
-    }
-    if (cursor + duration <= window.end) return { start: cursor, end: cursor + duration };
-  }
-  return null;
-}
-
 export function buildSchedule(
   input: Task[],
-  layouts: Map<string, ResolvedLayout>,
   settings: Settings,
   startDay: string,
   endDay: string,
-  now = Date.now(),
   archivedIds = new Set<string>(),
 ): ScheduleResult {
   const tasks = new Map(input.map((task) => [task.id, task]));
@@ -116,9 +56,6 @@ export function buildSchedule(
   const rangeEnd = parseDay(endDay).getTime();
   const items: CalendarItem[] = [];
   const unplaced: Task[] = [];
-  const proposed = new Map<string, Placement>();
-  const pending: Task[] = [];
-  const blockers = new Map<string, Interval[]>();
   const skippedParents = new Set(
     input
       .filter(
@@ -135,7 +72,6 @@ export function buildSchedule(
     task: Task,
     day: string,
     interval: Interval,
-    automatic: boolean,
     allDay = false,
   ): CalendarItem => ({
     ...interval,
@@ -146,24 +82,10 @@ export function buildSchedule(
     done: task.isDone,
     archived: archivedIds.has(task.id),
     preview: false,
-    automatic,
     sourceDay: day,
     allDay,
-    conflict: layouts.get(task.id)?.conflict || false,
     task,
   });
-  const addItem = (item: CalendarItem) => {
-    items.push(item);
-    if (!item.done && !item.allDay) {
-      const firstDay = dayKey(Math.max(item.start, rangeStart));
-      const lastDay = addDays(dayKey(Math.min(item.end, rangeEnd) - 1), 1);
-      for (const occupiedDay of daysBetween(firstDay, lastDay)) {
-        const list = blockers.get(occupiedDay) || [];
-        list.push(item);
-        blockers.set(occupiedDay, list);
-      }
-    }
-  };
   for (const task of input) {
     if (skippedParents.has(task.id)) continue;
     if (task.isDone && !settings.showCompleted) continue;
@@ -178,71 +100,26 @@ export function buildSchedule(
         task.dueWithTime + displayDuration(task, settings) <= rangeStart
       )
         continue;
-      addItem(
-        toItem(
-          task,
-          day,
-          {
-            start: task.dueWithTime,
-            end: task.dueWithTime + displayDuration(task, settings),
-          },
-          false,
-        ),
+      items.push(
+        toItem(task, day, {
+          start: task.dueWithTime,
+          end: task.dueWithTime + displayDuration(task, settings),
+        }),
       );
       continue;
     }
     if (day < startDay || day >= endDay) continue;
-    const saved = layouts.get(task.id)?.placement;
-    if (saved && placementMatches(task, saved, tasks)) {
-      const end =
-        task.timeEstimate > 0
-          ? saved.start + task.timeEstimate
-          : saved.end > saved.start
-            ? saved.end
-            : saved.start + settings.fallbackMinutes * MINUTE;
-      addItem(toItem(task, day, { start: saved.start, end }, true));
-    } else if (task.isDone) {
-      // A historic untimed task has a date, but no recoverable former time slot.
-      addItem(
-        toItem(
-          task,
-          day,
-          { start: parseDay(day).getTime(), end: parseDay(addDays(day, 1)).getTime() },
-          false,
-          true,
-        ),
-      );
-    } else {
-      pending.push(task);
-    }
-  }
-  for (const task of pending.toSorted(
-    (a, b) => a.created - b.created || a.id.localeCompare(b.id),
-  )) {
-    const day = effectiveDay(task, tasks)!;
-    const windows = workingIntervals(day, settings);
-    const earliest = day === dayKey(now) ? now : parseDay(day).getTime();
-    const interval = firstAvailable(
-      displayDuration(task, settings),
-      windows,
-      blockers.get(day) || [],
-      earliest,
-      settings.snapMinutes,
+    // Dated tasks without a specific clock time collect in the day's all-day row.
+    items.push(
+      toItem(
+        task,
+        day,
+        { start: parseDay(day).getTime(), end: parseDay(addDays(day, 1)).getTime() },
+        true,
+      ),
     );
-    if (!interval) {
-      unplaced.push(task);
-      continue;
-    }
-    const placement: Placement = {
-      ...interval,
-      sourceDay: day,
-      sourceTime: null,
-      mode: 'auto',
-    };
-    proposed.set(task.id, placement);
-    addItem(toItem(task, day, interval, true));
   }
-  return { items, unplaced, proposed };
+  return { items, unplaced };
 }
 
 function utcDay(day: string): Date {
@@ -399,10 +276,8 @@ export function recurrencePreviews(
         done: false,
         archived: false,
         preview: true,
-        automatic: false,
         sourceDay: calendarDay,
         allDay,
-        conflict: false,
       });
     }
   }

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Locator } from '@playwright/test';
-import { VIEW_MODE_KEY } from '../../src/view-state';
-import { chooseView } from './helpers';
+import { VIEW_MODE_KEY } from '../../src/core/view-state';
+import { chooseView, openFiltersTab } from './helpers';
 
 async function open(page: Page, time = '17:00:00') {
   await page.clock.setFixedTime(new Date(`2026-12-11T${time}+08:00`));
@@ -78,6 +78,7 @@ for (const mode of ['day', 'week', 'month']) {
     const before = await page.evaluate(() => window.__calendarDebug!.snapshot!());
     await page.locator(`[data-view=${mode}]`).click();
     await page.locator('[data-action=prev]').click();
+    await openFiltersTab(page);
     await page.locator('#project-list [data-project=work]').click();
     await page.reload();
     await expect(page.locator(`[data-view=${mode}]`)).toHaveAttribute(
@@ -195,6 +196,7 @@ test('refresh, filtering, editing, density and resize do not override manual scr
   await centered(page, 1020);
   await manualScroll(page);
   await page.locator('[data-action=refresh]').click();
+  await openFiltersTab(page);
   await page.locator('#project-list [data-project=work]').click();
   await page.evaluate(async () => {
     await window.__calendarDebug!.mutateTask!('demo-8', { title: '刷新保持滚动' });
@@ -209,10 +211,13 @@ test('refresh, filtering, editing, density and resize do not override manual scr
   await page.locator('#settings-form button[type=submit]').click();
   await page.setViewportSize({ width: 1100, height: 850 });
   await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
-  await expect.poll(async () => (await position(page, 0)).scroll).toBe(400);
+  // Density change rebuilds slot coordinates while keeping the scrolled clock time anchored.
+  const compactScroll = (await position(page, 0)).scroll;
+  expect(compactScroll).toBeGreaterThan(200);
+  expect(compactScroll).toBeLessThan(400);
   await page.clock.setFixedTime(new Date('2026-12-11T18:00:00+08:00'));
   await page.locator('[data-action=refresh]').click();
-  await expect.poll(async () => (await position(page, 0)).scroll).toBe(400);
+  await expect.poll(async () => (await position(page, 0)).scroll).toBe(compactScroll);
 });
 
 for (const overlap of ['steps', 'columns']) {
@@ -304,14 +309,13 @@ test('finite long titles show fully when height permits without changing task fi
   );
 });
 
-for (const theme of ['light', 'dark']) {
+for (const theme of ['light', 'dark'] as const) {
   test(`${theme}: completed colors and strike-through remain readable in all views`, async ({
     page,
   }) => {
+    await page.emulateMedia({ colorScheme: theme });
     await open(page);
-    await page.locator('[data-action=settings]').click();
-    await page.locator('[name=theme]').selectOption(theme);
-    await page.locator('#settings-form button[type=submit]').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await page.evaluate(async () =>
       window.__calendarDebug!.mutateTask!('demo-8', { isDone: true }),
     );

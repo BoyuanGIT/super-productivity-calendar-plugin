@@ -1,6 +1,6 @@
 import { atTime, daysBetween, minuteOfDay, parseDay, addDays } from './dates';
 import type { HostSchedule } from './host-settings';
-import type { CalendarItem } from './types';
+import type { CalendarItem } from '../types';
 
 export const REST_HEIGHT_RATIO = 0.25;
 export const REST_EXPANDED_KEY = 'calendar-workspace:rest-expanded:v1';
@@ -140,4 +140,55 @@ export function gridMinute(
     0,
     Math.min(1440, row.minute + Math.max(0, Math.min(1, fraction)) * interval),
   );
+}
+
+export interface AxisBoundaryLabel {
+  minute: number;
+  text: string;
+  top: number;
+}
+
+export function boundaryAxisLabels(
+  schedule: HostSchedule,
+  rows: readonly GridRow[],
+  gridMinutes: number,
+  extraGridLabels: ReadonlySet<number>,
+): AxisBoundaryLabel[] {
+  if (!schedule.available || !rows.length || gridMinutes <= 0) return [];
+  const candidates: Array<{ minute: number; text: string }> = [];
+  if (schedule.workEnabled) {
+    candidates.push(
+      { minute: minuteOfDay(schedule.workStart), text: schedule.workStart },
+      { minute: minuteOfDay(schedule.workEnd), text: schedule.workEnd },
+    );
+  }
+  if (schedule.lunchEnabled) {
+    candidates.push(
+      { minute: minuteOfDay(schedule.lunchStart), text: schedule.lunchStart },
+      { minute: minuteOfDay(schedule.lunchEnd), text: schedule.lunchEnd },
+    );
+  }
+  const existingTops: number[] = [];
+  for (let m = 0; m < 1440; m += 60) existingTops.push(gridTop(m, rows, gridMinutes));
+  for (const m of extraGridLabels) existingTops.push(gridTop(m, rows, gridMinutes));
+
+  const seen = new Set<number>();
+  const result: AxisBoundaryLabel[] = [];
+  for (const entry of candidates.toSorted((a, b) => a.minute - b.minute)) {
+    if (
+      entry.minute <= 0 ||
+      entry.minute >= 1440 ||
+      entry.minute % 60 === 0 ||
+      extraGridLabels.has(entry.minute) ||
+      seen.has(entry.minute)
+    )
+      continue;
+    seen.add(entry.minute);
+    const top = gridTop(entry.minute, rows, gridMinutes);
+    if (existingTops.every((other) => Math.abs(top - other) >= MIN_LABEL_GAP_PX)) {
+      existingTops.push(top);
+      result.push({ minute: entry.minute, text: entry.text, top });
+    }
+  }
+  return result;
 }

@@ -6,7 +6,7 @@ import {
   scrollStartMinutes,
   VIEW_MODE_KEY,
   MOBILE_VIEW_MODE_KEY,
-} from '../src/view-state';
+} from '../src/core/view-state';
 
 test('local memory stores only valid view modes under one namespaced key', (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

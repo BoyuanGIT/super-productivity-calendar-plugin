@@ -1,10 +1,9 @@
 import { PluginHooks } from '@super-productivity/plugin-api';
-import { addDays, atTime, dayKey, MINUTE, parseDay } from './dates';
-import { INBOX_ID } from './host-settings';
+import { addDays, atTime, dayKey, MINUTE, parseDay } from './core/dates';
+import { INBOX_ID } from './core/host-settings';
 import type {
   AppSnapshot,
   HostAPI,
-  LayoutBranch,
   PluginTaskRepeatCfg,
   Task,
   Project,
@@ -148,21 +147,6 @@ function seed(): DemoData {
       lastTaskCreationDay: today,
     },
   ];
-  const placement: LayoutBranch = {
-    schema: 1,
-    taskId: 'demo-20',
-    actor: 'demo-seed',
-    revision: 1,
-    clock: { 'demo-seed': 1 },
-    writtenAt: Date.now(),
-    placement: {
-      start: atTime(today, '10:45'),
-      end: atTime(today, '11:00'),
-      sourceDay: today,
-      sourceTime: null,
-      mode: 'auto',
-    },
-  };
   return {
     tasks,
     archived: [
@@ -172,9 +156,7 @@ function seed(): DemoData {
     projects: demoProjects(),
     tags: demoTags(),
     globalConfig: demoConfig(),
-    storage: {
-      [`layout:demo-20:${encodeURIComponent('demo-seed')}`]: JSON.stringify(placement),
-    },
+    storage: {},
   };
 }
 
@@ -390,13 +372,6 @@ export function createDemoAPI(): HostAPI {
       if (!config) throw new Error('Series not found');
       Object.assign(config, updates);
       changed();
-    },
-    __injectBranch: async (branch: LayoutBranch) => {
-      data.storage[
-        `layout:${encodeURIComponent(branch.taskId)}:${encodeURIComponent(branch.actor)}`
-      ] = JSON.stringify(branch);
-      save();
-      emit(PluginHooks.PERSISTED_DATA_CHANGED);
     },
     __reset: async () => {
       data = seed();

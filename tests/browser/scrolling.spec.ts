@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseView } from './helpers';
+import { chooseView, openFiltersTab } from './helpers';
 
 async function open(page: Page, mode = 'week') {
   await page.clock.setFixedTime(new Date('2026-12-11T14:00:00+08:00'));
@@ -12,7 +12,7 @@ async function open(page: Page, mode = 'week') {
 
 async function measurements(page: Page) {
   return page.evaluate(() => {
-    const sidebar = document.querySelector<HTMLElement>('.sidebar')!;
+    const pane = document.querySelector<HTMLElement>('.sidebar-pane:not([hidden])')!;
     const outer = document.querySelector<HTMLElement>('.workspace')!;
     const calendar = document.querySelector<HTMLElement>('#calendar')!;
     const body =
@@ -34,8 +34,8 @@ async function measurements(page: Page) {
       outerScroll: outer.scrollTop,
       outerHeight: outer.clientHeight,
       outerContent: outer.scrollHeight,
-      sidebarScroll: sidebar.scrollTop,
-      sidebarMax: sidebar.scrollHeight - sidebar.clientHeight,
+      sidebarScroll: pane.scrollTop,
+      sidebarMax: pane.scrollHeight - pane.clientHeight,
       sidebar: box('.sidebar'),
       toolbar: box(visibleChrome),
       header: box('.fc-col-header'),
@@ -102,15 +102,17 @@ for (const scenario of [
         await open(page, mode);
         const tasks = await page.evaluate(() => window.__calendarDebug!.snapshot!());
         await denseSidebar(page);
+        await openFiltersTab(page);
         await expectContained(page);
         const before = await measurements(page);
         expect(before.sidebarMax).toBeGreaterThan(0);
-        await page.locator('.sidebar').hover({ position: { x: 5, y: 30 } });
+        const activePane = page.locator('.sidebar-pane:not([hidden])');
+        await activePane.hover({ position: { x: 40, y: 40 } });
         await page.mouse.wheel(0, 2000);
         await expect
           .poll(async () => (await measurements(page)).sidebarScroll)
           .toBeGreaterThan(0);
-        await page.locator('.sidebar').evaluate((node) => {
+        await activePane.evaluate((node) => {
           node.scrollTop = node.scrollHeight;
         });
         await page.mouse.wheel(0, 800);
@@ -148,23 +150,31 @@ for (const scenario of [
   });
 }
 
-test('nested project and task lists scroll locally and do not move the calendar', async ({
+test('sidebar tray and filter tabs scroll independently with single scrollbar and collapsible mini calendar', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 680 });
   await open(page);
   await denseSidebar(page);
   const before = await measurements(page);
-  const projects = page.locator('#project-list');
-  await projects.scrollIntoViewIfNeeded();
-  await projects.hover({ position: { x: 80, y: 35 } });
-  await page.mouse.wheel(0, 70);
-  await expect.poll(() => projects.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
-  const tray = page.locator('#tray');
-  await tray.scrollIntoViewIfNeeded();
-  await tray.hover({ position: { x: 80, y: 30 } });
-  await page.mouse.wheel(0, 90);
-  await expect.poll(() => tray.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  const trayPane = page.locator('#sidebar-pane-tray');
+  await trayPane.hover({ position: { x: 80, y: 60 } });
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => trayPane.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+
+  // Collapse mini calendar gives tray even more height.
+  const heightBefore = (await trayPane.boundingBox())!.height;
+  await page.locator('[data-action=toggle-mini]').click();
+  await expect(page.locator('#mini-calendar')).toBeHidden();
+  expect((await trayPane.boundingBox())!.height).toBeGreaterThan(heightBefore + 80);
+
+  await openFiltersTab(page);
+  const filterPane = page.locator('#sidebar-pane-filters');
+  await filterPane.hover({ position: { x: 80, y: 60 } });
+  await page.mouse.wheel(0, 120);
+  await expect
+    .poll(() => filterPane.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(0);
   const after = await measurements(page);
   expect(after.toolbar).toEqual(before.toolbar);
   expect(after.calendarScroll).toBe(before.calendarScroll);
@@ -176,6 +186,7 @@ test('keyboard focus reveals sidebar footer without scrolling the calendar or pa
 }) => {
   await page.setViewportSize({ width: 1440, height: 480 });
   await open(page);
+  await openFiltersTab(page);
   const before = await measurements(page);
   await page.locator('#show-completed').focus();
   await expect(page.locator('#show-completed')).toBeFocused();
@@ -199,13 +210,15 @@ test('narrow sidebar overlay scrolls without shifting the calendar and closes cl
   await page.locator('[data-action=sidebar-mobile]').click();
   await expect(page.locator('.sidebar')).toBeVisible();
   await denseSidebar(page);
+  await openFiltersTab(page);
   const before = await measurements(page);
-  await page.locator('.sidebar').hover({ position: { x: 5, y: 30 } });
+  const activePane = page.locator('#sidebar-pane-filters');
+  await activePane.hover({ position: { x: 40, y: 40 } });
   await page.mouse.wheel(0, 2000);
   await expect
     .poll(async () => (await measurements(page)).sidebarScroll)
     .toBeGreaterThan(0);
-  await page.locator('.sidebar').evaluate((node) => {
+  await activePane.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
   });
   await page.mouse.wheel(0, 800);

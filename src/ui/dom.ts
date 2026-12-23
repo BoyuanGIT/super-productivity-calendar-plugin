@@ -34,6 +34,7 @@ import {
   LocateFixed,
   FoldVertical,
   UnfoldVertical,
+  RotateCcw,
 } from 'lucide';
 
 export function escapeHTML(value: unknown): string {
@@ -102,6 +103,7 @@ export function hydrateIcons(): void {
       LocateFixed,
       FoldVertical,
       UnfoldVertical,
+      RotateCcw,
     },
     attrs: { width: 18, height: 18, 'stroke-width': 1.7 },
   });

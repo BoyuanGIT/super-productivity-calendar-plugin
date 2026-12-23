@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { atTime, MINUTE } from '../src/dates';
-import { readHostSchedule } from '../src/host-settings';
+import { atTime, MINUTE } from '../src/core/dates';
+import { readHostSchedule } from '../src/core/host-settings';
 import {
+  boundaryAxisLabels,
   compressedMinutes,
   gridMinute,
   gridTop,
@@ -10,7 +11,7 @@ import {
   saveRestExpanded,
   REST_EXPANDED_KEY,
   transitionLabelMinutes,
-} from '../src/time-grid';
+} from '../src/core/time-grid';
 import type { CalendarItem } from '../src/types';
 
 const day = '2026-12-16';
@@ -39,10 +40,8 @@ function item(
     done: false,
     archived: false,
     preview: false,
-    automatic: false,
     sourceDay: date,
     allDay: false,
-    conflict: false,
     ...extra,
   };
 }
@@ -99,6 +98,39 @@ test('non-whole-hour compression boundaries get axis labels when vertical cleara
   assert.ok(tightLabels.has(1050));
   assert.equal(transitionLabelMinutes(new Set(), 30, 64).size, 0);
   assert.equal(transitionLabelMinutes(slots, 60, 128).size, 0);
+});
+
+test('non-grid work boundaries like 17:40 get axis labels when clearance permits', () => {
+  const custom = readHostSchedule({
+    schedule: {
+      isWorkStartEndEnabled: true,
+      workStart: '08:30',
+      workEnd: '17:40',
+      isLunchBreakEnabled: true,
+      lunchBreakStart: '12:00',
+      lunchBreakEnd: '13:15',
+    },
+  });
+  const rows = Array.from({ length: 48 }, (_, i) => ({
+    minute: i * 30,
+    top: i * 64,
+    height: 64,
+  }));
+  const labels = boundaryAxisLabels(custom, rows, 30, new Set([510]));
+  assert.deepEqual(
+    labels.map((entry) => entry.text),
+    ['13:15', '17:40'],
+  );
+  // Boundary only 2 minutes away from 18:00 collides and is skipped.
+  const tight = readHostSchedule({
+    schedule: {
+      isWorkStartEndEnabled: true,
+      workStart: '09:00',
+      workEnd: '17:58',
+      isLunchBreakEnabled: false,
+    },
+  });
+  assert.deepEqual(boundaryAxisLabels(tight, rows, 30, new Set()), []);
 });
 
 test('completed, archived and preview occupancy restores the shared range', () => {

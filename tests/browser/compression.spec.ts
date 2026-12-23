@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseView, openSettings } from './helpers';
-import { gridMinute } from '../../src/time-grid';
+import { chooseView, openFiltersTab, openSettings } from './helpers';
+import { gridMinute } from '../../src/core/time-grid';
 
 async function open(page: Page) {
   await page.clock.setFixedTime(new Date('2026-12-16T10:00:00+08:00'));
@@ -58,7 +58,6 @@ for (const mobile of [false, true]) {
       }),
     );
     const before = await page.evaluate(() => window.__calendarDebug!.snapshot!());
-    const layouts = await page.evaluate(() => window.__calendarDebug!.layouts());
     const event = page.locator('[data-item-id=demo-13]').first();
     const aligned = async () => {
       await expect(event.locator('.event-time-start')).toHaveText('08:30');
@@ -117,7 +116,6 @@ for (const mobile of [false, true]) {
     expect(await page.evaluate(() => window.__calendarDebug!.snapshot!())).toEqual(
       before,
     );
-    expect(await page.evaluate(() => window.__calendarDebug!.layouts())).toEqual(layouts);
   });
 }
 
@@ -137,6 +135,7 @@ test('completed occupied rest hours stay expanded, including visual unestimated 
   );
   expect(task.isDone).toBe(true);
   expect(task.timeEstimate).toBe(0);
+  await openFiltersTab(page);
   await page.locator('#show-completed').uncheck();
   await expect(lane(page, '03:00')).toHaveClass(/cw-compressed-slot/);
 });
@@ -190,19 +189,12 @@ test('filtering does not reflow occupied rest rows or change placement records',
     });
   });
   await expect(lane(page, '06:00')).not.toHaveClass(/cw-compressed-slot/);
-  const before = await page.evaluate(async () => ({
-    state: await window.__calendarDebug!.snapshot!(),
-    layouts: window.__calendarDebug!.layouts(),
-  }));
+  const before = await page.evaluate(async () => window.__calendarDebug!.snapshot!());
+  await openFiltersTab(page);
   await page.locator('#project-list [data-project=design]').click();
   await expect(page.locator('[data-item-id=demo-13]')).toHaveCount(0);
   await expect(lane(page, '06:00')).not.toHaveClass(/cw-compressed-slot/);
-  expect(await page.evaluate(() => window.__calendarDebug!.snapshot!())).toEqual(
-    before.state,
-  );
-  expect(await page.evaluate(() => window.__calendarDebug!.layouts())).toEqual(
-    before.layouts,
-  );
+  expect(await page.evaluate(() => window.__calendarDebug!.snapshot!())).toEqual(before);
 });
 
 test('dragging into compressed rest freezes geometry until release and saves the correct start', async ({
@@ -363,4 +355,27 @@ test('host settings are the sole rest definition; disabled work hours leave the 
   await expect(axisLabel('17:30')).toHaveText('');
   await openSettings(page);
   await expect(page.locator('[name=workStart],[name=workEnd]')).toHaveCount(0);
+});
+
+test('non-grid work boundaries such as 17:40 render an aligned axis label', async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(async () =>
+    window.__calendarDebug!.updateConfig!({
+      schedule: {
+        isWorkStartEndEnabled: true,
+        workStart: '08:30',
+        workEnd: '17:40',
+        isLunchBreakEnabled: false,
+      },
+    }),
+  );
+  const label = page.locator('.cw-axis-boundary-label[data-boundary-time="17:40"]');
+  await expect(label).toHaveText('17:40');
+  const boundary = page.locator('.work-boundary[data-boundary=workEnd]').first();
+  await boundary.scrollIntoViewIfNeeded();
+  const labelBox = (await label.boundingBox())!;
+  const boundaryBox = (await boundary.boundingBox())!;
+  expect(Math.abs(labelBox.y + labelBox.height / 2 - boundaryBox.y)).toBeLessThan(2);
 });

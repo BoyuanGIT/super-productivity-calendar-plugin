@@ -8,25 +8,17 @@ import {
   MINUTE,
   parseDay,
   startOfWeek,
-} from '../src/dates';
+} from '../src/core/dates';
 import {
   buildSchedule,
   complementaryShapes,
   displayDuration,
   effectiveDay,
-  firstAvailable,
-  placementMatches,
   recurrenceDays,
   recurrencePreviews,
   shapePolygon,
-  workingIntervals,
-} from '../src/engine';
-import {
-  DEFAULT_SETTINGS,
-  type Placement,
-  type PluginTaskRepeatCfg,
-  type Task,
-} from '../src/types';
+} from '../src/core/engine';
+import { DEFAULT_SETTINGS, type PluginTaskRepeatCfg, type Task } from '../src/types';
 
 const day = '2026-12-09';
 const s = { ...DEFAULT_SETTINGS };
@@ -55,17 +47,7 @@ const series = (updates: Partial<PluginTaskRepeatCfg> = {}): PluginTaskRepeatCfg
   startDate: '2026-12-01',
   ...updates,
 });
-const schedule = (tasks: Task[], layout?: Placement) =>
-  buildSchedule(
-    tasks,
-    layout
-      ? new Map([[tasks[0].id, { placement: layout, conflict: false, alternatives: [] }]])
-      : new Map(),
-    s,
-    day,
-    addDays(day, 1),
-    atTime(day, '09:00'),
-  );
+const schedule = (tasks: Task[]) => buildSchedule(tasks, s, day, addDays(day, 1));
 
 test('valid local day parsing rejects impossible dates', () => {
   assert.equal(dayKey(parseDay(day)), day);
@@ -77,19 +59,26 @@ test('calendar day increments cross month and leap year', () => {
   assert.equal(addDays('2026-12-31', 1), '2027-01-01');
   assert.equal(daysBetween(day, '2026-12-12').length, 3);
 });
-test('unestimated display is 15 minutes without changing the task', () => {
-  const source = Object.freeze(task('a'));
+test('unestimated timed display is 15 minutes without changing the task', () => {
+  const source = Object.freeze(
+    task('a', { dueDay: null, dueWithTime: atTime(day, '09:00') }),
+  );
   const result = schedule([source]);
   assert.equal(displayDuration(source, s), 15 * MINUTE);
   assert.equal(result.items[0].end - result.items[0].start, 15 * MINUTE);
   assert.equal(source.timeEstimate, 0);
-  assert.equal(source.dueWithTime, null);
 });
-test('positive estimate remains proportional', () => {
-  const result = schedule([task('a', { timeEstimate: 40 * MINUTE })]);
+test('positive estimate remains proportional for timed tasks', () => {
+  const result = schedule([
+    task('a', {
+      dueDay: null,
+      dueWithTime: atTime(day, '10:00'),
+      timeEstimate: 40 * MINUTE,
+    }),
+  ]);
   assert.equal(result.items[0].end - result.items[0].start, 40 * MINUTE);
 });
-test('completed timed task stays at its original time even when now is later', () => {
+test('completed timed task stays at its original time', () => {
   const source = task('done', {
     isDone: true,
     dueDay: null,
@@ -98,100 +87,22 @@ test('completed timed task stays at its original time even when now is later', (
   const result = schedule([source]);
   assert.equal(result.items[0].start, atTime(day, '08:00'));
   assert.equal(result.items[0].end, atTime(day, '08:15'));
-});
-test('completed task does not block future automatic capacity', () => {
-  const done = task('done', {
-    isDone: true,
-    dueWithTime: atTime(day, '09:00'),
-    timeEstimate: 60 * MINUTE,
-  });
-  assert.equal(
-    schedule([done, task('active')]).items.find((item) => item.id === 'active')?.start,
-    atTime(day, '09:00'),
-  );
-});
-test('saved automatic placement survives completion and reload', () => {
-  const placement: Placement = {
-    start: atTime(day, '09:15'),
-    end: atTime(day, '09:30'),
-    sourceDay: day,
-    sourceTime: null,
-    mode: 'completed',
-  };
-  const result = schedule([task('a', { isDone: true })], placement);
-  assert.equal(result.items[0].start, placement.start);
   assert.equal(result.items[0].allDay, false);
 });
-test('unknown historic completed position is an untimed row, not fake midnight', () => {
-  const result = schedule([task('a', { isDone: true })]);
+test('dated tasks without a specific time collect in the all-day row for both active and completed', () => {
+  const active = task('active');
+  const done = task('done', { isDone: true });
+  const result = schedule([active, done]);
+  assert.equal(result.items.length, 2);
   assert.equal(result.items[0].allDay, true);
-  assert.equal(result.proposed.size, 0);
+  assert.equal(result.items[1].allDay, true);
+  assert.equal(result.unplaced.length, 0);
 });
-test('native due time overrides stale plugin placement', () => {
-  const source = task('a', { dueDay: null, dueWithTime: atTime(day, '11:00') });
-  const old: Placement = {
-    start: atTime(day, '09:00'),
-    end: atTime(day, '09:15'),
-    sourceDay: day,
-    sourceTime: null,
-    mode: 'auto',
-  };
-  assert.equal(schedule([source], old).items[0].start, source.dueWithTime);
-  assert.equal(placementMatches(source, old, new Map()), false);
-});
-test('dated task cannot reuse a placement from a different date', () => {
-  const old: Placement = {
-    start: atTime('2026-12-08', '09:00'),
-    end: atTime('2026-12-08', '09:15'),
-    sourceDay: '2026-12-08',
-    sourceTime: null,
-    mode: 'auto',
-  };
-  assert.equal(schedule([task('a')], old).items[0].start, atTime(day, '09:00'));
-});
-test('untimed inbox task stays unplaced without gaining a date', () => {
+test('undated task stays unplaced in tray without gaining a date', () => {
   const source = task('a', { dueDay: null });
   const result = schedule([source]);
   assert.equal(result.items.length, 0);
   assert.equal(result.unplaced[0].id, 'a');
-  assert.equal(result.proposed.size, 0);
-});
-test('no room late today is reported in tray, not placed at midnight', () => {
-  const result = buildSchedule(
-    [task('a')],
-    new Map(),
-    s,
-    day,
-    addDays(day, 1),
-    atTime(day, '19:00'),
-  );
-  assert.equal(result.unplaced.length, 1);
-  assert.equal(result.items.length, 0);
-});
-test('weekend auto placement is opt-in', () => {
-  assert.deepEqual(workingIntervals('2026-12-12', s), []);
-  assert.equal(workingIntervals('2026-12-12', { ...s, weekends: true }).length, 2);
-});
-test('automatic placement respects lunch and fixed blockers', () => {
-  const fixed = task('fixed', {
-    dueWithTime: atTime(day, '09:00'),
-    timeEstimate: 180 * MINUTE,
-  });
-  const result = schedule([fixed, task('next', { timeEstimate: 60 * MINUTE })]);
-  assert.equal(
-    result.items.find((item) => item.id === 'next')?.start,
-    atTime(day, '13:00'),
-  );
-});
-test('slot snapping happens after blocker end', () => {
-  const interval = firstAvailable(
-    15 * MINUTE,
-    workingIntervals(day, s),
-    [{ start: atTime(day, '09:00'), end: atTime(day, '09:07') }],
-    atTime(day, '09:00'),
-    15,
-  );
-  assert.equal(interval?.start, atTime(day, '09:15'));
 });
 test('parent and dated child do not double-book', () => {
   const parent = task('p', { subTaskIds: ['c'], timeEstimate: 60 * MINUTE });
@@ -205,7 +116,6 @@ test('completed visibility off hides without mutating data', () => {
   const done = task('done', { isDone: true });
   const result = buildSchedule(
     [done],
-    new Map(),
     { ...s, showCompleted: false },
     day,
     addDays(day, 1),
@@ -428,17 +338,15 @@ test('late-night recurrence uses the following calendar day with a logical-day o
   assert.equal(result[0].start, atTime('2026-12-10', '02:00'));
   assert.equal(result[0].sourceDay, '2026-12-10');
 });
-test('a cross-midnight task blocks automatic capacity on the next day', () => {
+test('a cross-midnight timed task remains visible on the next day', () => {
   const source = task('overnight', {
+    dueDay: null,
     dueWithTime: atTime('2026-12-08', '23:00'),
     timeEstimate: 12 * 60 * MINUTE,
   });
   const result = schedule([source, task('next')]);
-  assert.equal(
-    result.items.find((item) => item.id === 'next')?.start,
-    atTime(day, '11:00'),
-  );
-  assert.ok(result.items.some((item) => item.id === 'overnight'));
+  assert.ok(result.items.some((item) => item.id === 'overnight' && !item.allDay));
+  assert.ok(result.items.some((item) => item.id === 'next' && item.allDay));
 });
 test('startOfWeek aligns days to Monday or Sunday week starts', () => {
   assert.equal(startOfWeek('2026-12-16', 1), '2026-12-14');

@@ -1,5 +1,73 @@
-import { atTime, clockTime, DAY, dayKey } from './dates';
-import type { Task } from './types';
+import { atTime, clockTime, DAY, dayKey, MINUTE } from './dates';
+import type { Interval, Task } from '../types';
+
+function offGrid(timestamp: number, snapMs: number): boolean {
+  if (snapMs <= MINUTE) return false;
+  const date = new Date(timestamp);
+  const ms =
+    (date.getHours() * 60 + date.getMinutes()) * MINUTE + date.getSeconds() * 1000;
+  return ms % snapMs !== 0;
+}
+
+/**
+ * Magnetically dock a drag-selection start onto an off-grid neighbor's end
+ * (e.g. a 02:00–02:20 task when 15-min snap starts the selection at 02:15).
+ */
+export function magneticSelection(
+  start: number,
+  end: number,
+  peers: readonly Interval[],
+  snapMinutes: number,
+): Interval {
+  const snapMs = Math.max(1, snapMinutes) * MINUTE;
+  let snappedStart = start;
+  for (const peer of peers) {
+    if (!offGrid(peer.end, snapMs)) continue;
+    if (peer.start < start && peer.end > start && peer.end - start < snapMs) {
+      if (peer.end > snappedStart) snappedStart = peer.end;
+    }
+  }
+  if (snappedStart === start) return { start, end };
+  const nextEnd = end > snappedStart ? end : snappedStart + Math.max(snapMs, end - start);
+  return { start: snappedStart, end: nextEnd };
+}
+
+/**
+ * Magnetically dock a dropped task onto an adjacent off-grid neighbor's edge
+ * on the same day without disturbing normal grid-aligned drops.
+ */
+export function magneticDrop(
+  start: number,
+  duration: number,
+  peers: readonly Interval[],
+  snapMinutes: number,
+): number {
+  const snapMs = Math.max(1, snapMinutes) * MINUTE;
+  let best = start;
+  let bestDistance = snapMs;
+  for (const peer of peers) {
+    if (
+      offGrid(peer.end, snapMs) &&
+      peer.start < start &&
+      peer.end > start &&
+      peer.end - start < bestDistance
+    ) {
+      bestDistance = peer.end - start;
+      best = peer.end;
+    }
+    const end = start + duration;
+    if (
+      offGrid(peer.start, snapMs) &&
+      peer.start < end &&
+      peer.end > end &&
+      end - peer.start < bestDistance
+    ) {
+      bestDistance = end - peer.start;
+      best = peer.start - duration;
+    }
+  }
+  return best;
+}
 
 export function shiftedReminder(
   task: Pick<Task, 'dueWithTime' | 'dueDay' | 'remindAt'>,

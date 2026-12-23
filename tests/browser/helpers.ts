@@ -17,3 +17,8 @@ export async function openSettings(page: Page): Promise<void> {
     await page.locator('#tools-dialog [data-action=settings]').click();
   }
 }
+
+export async function openFiltersTab(page: Page): Promise<void> {
+  const tab = page.locator('[data-sidebar-tab=filters]');
+  if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
+}

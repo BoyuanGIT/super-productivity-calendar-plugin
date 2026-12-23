@@ -68,8 +68,7 @@ for (const scenario of cases) {
       await page.locator('[name=gridMinutes]').selectOption(String(scenario.minutes));
       await page.locator('[name=gridWidth]').fill(String(scenario.width));
       await page.locator('[name=density]').selectOption(scenario.density);
-      await page.locator('[name=theme]').selectOption('light');
-      await page.locator('[name=useGridColor]').check();
+      await page.emulateMedia({ colorScheme: 'light' });
       await page.locator('[name=gridColor]').fill('#bd3646');
       await page.locator('#settings-form button[type=submit]').click();
       await chooseView(page, scenario.view);

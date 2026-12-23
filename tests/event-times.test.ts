@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { atTime, MINUTE } from '../src/dates';
+import { atTime, MINUTE } from '../src/core/dates';
 import {
   datedTimeRange,
   endClock,
+  magneticDrop,
+  magneticSelection,
   shiftedReminder,
   timeRange,
   titleLineCount,
-} from '../src/event-times';
+} from '../src/core/event-times';
 
 test('estimated end formatting uses the interval, including midnight', () => {
   const start = atTime('2026-12-11', '23:30');
@@ -89,5 +91,46 @@ test('rescheduling shifts reminders by the same offset and skips unchanged or un
   assert.equal(
     shiftedReminder({ dueWithTime: ten, dueDay: null, remindAt: ten }, null, null),
     undefined,
+  );
+});
+
+test('magneticSelection and magneticDrop dock to off-grid neighbor edges like 02:20', () => {
+  const peer = {
+    start: atTime('2026-12-16', '02:00'),
+    end: atTime('2026-12-16', '02:20'),
+  };
+  const selected = magneticSelection(
+    atTime('2026-12-16', '02:15'),
+    atTime('2026-12-16', '03:00'),
+    [peer],
+    15,
+  );
+  assert.equal(selected.start, atTime('2026-12-16', '02:20'));
+  assert.equal(selected.end, atTime('2026-12-16', '03:00'));
+
+  // On-grid neighbor (02:15) does not hijack a deliberate 02:30 selection.
+  const onGrid = {
+    start: atTime('2026-12-16', '02:00'),
+    end: atTime('2026-12-16', '02:15'),
+  };
+  const kept = magneticSelection(
+    atTime('2026-12-16', '02:30'),
+    atTime('2026-12-16', '03:00'),
+    [onGrid],
+    15,
+  );
+  assert.equal(kept.start, atTime('2026-12-16', '02:30'));
+
+  assert.equal(
+    magneticDrop(atTime('2026-12-16', '02:15'), 30 * MINUTE, [peer], 15),
+    atTime('2026-12-16', '02:20'),
+  );
+  const laterPeer = {
+    start: atTime('2026-12-16', '03:20'),
+    end: atTime('2026-12-16', '04:00'),
+  };
+  assert.equal(
+    magneticDrop(atTime('2026-12-16', '03:00'), 30 * MINUTE, [laterPeer], 15),
+    atTime('2026-12-16', '02:50'),
   );
 });

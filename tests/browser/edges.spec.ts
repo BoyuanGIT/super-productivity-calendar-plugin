@@ -1,19 +1,18 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { complementaryShapes } from '../../src/engine';
-import { chooseView } from './helpers';
+import { complementaryShapes } from '../../src/core/engine';
+import { chooseView, openFiltersTab } from './helpers';
 
 async function configure(
   page: Page,
-  values: { overlap?: string; theme?: string; weekends?: boolean },
+  values: { overlap?: string; theme?: 'light' | 'dark' },
 ) {
-  await page.locator('[data-action=settings]').click();
-  for (const key of ['overlap', 'theme'] as const) {
-    if (values[key]) await page.locator(`[name=${key}]`).selectOption(values[key]!);
+  if (values.theme) await page.emulateMedia({ colorScheme: values.theme });
+  if (values.overlap) {
+    await page.locator('[data-action=settings]').click();
+    await page.locator('[name=overlap]').selectOption(values.overlap);
+    await page.locator('#settings-form button[type=submit]').click();
+    await expect(page.locator('#settings-dialog')).not.toBeVisible();
   }
-  if (values.weekends !== undefined)
-    await page.locator('[name=weekends]').setChecked(values.weekends);
-  await page.locator('#settings-form button[type=submit]').click();
-  await expect(page.locator('#settings-dialog')).not.toBeVisible();
 }
 
 async function bounds(event: Locator) {
@@ -109,6 +108,7 @@ for (const narrow of [false, true]) {
           page,
         }) => {
           await configure(page, { overlap });
+          await openFiltersTab(page);
           await page.locator('#project-list [data-project=personal]').click();
           if (narrow) await page.setViewportSize({ width: 390, height: 844 });
           await chooseView(page, view);
@@ -203,64 +203,70 @@ for (const overlap of ['steps', 'columns']) {
   }
 }
 
-for (const theme of ['light', 'dark']) {
-  test(`${theme}: weekends have identical headers, working-hour and lunch backgrounds`, async ({
+for (const theme of ['light', 'dark'] as const) {
+  test(`${theme}: weekends match weekdays by default and can toggle full-day rest or hide shading`, async ({
     page,
   }) => {
-    await configure(page, { theme, weekends: false });
+    await configure(page, { theme });
     const before = await page.evaluate(() => window.__calendarDebug!.snapshot!());
-    for (const view of ['week', 'month']) {
-      await page.locator(`[data-view=${view}]`).click();
-      const groups = await page.evaluate(() => {
+    await page.locator('[data-view=week]').click();
+    const readCols = () =>
+      page.evaluate(() => {
         const select = (selector: string) => {
           const node = document.querySelector(selector)!;
-          const style = getComputedStyle(node);
-          const frame = node.querySelector('.fc-timegrid-col-frame');
+          const frame = node.querySelector('.fc-timegrid-col-frame')!;
           return {
-            background: style.backgroundColor,
-            color: style.color,
-            border: style.borderTopColor,
-            shading: frame
-              ? [...frame.querySelectorAll('.fc-non-business')]
-                  .map((bg) => ({
-                    top: bg.parentElement!.getBoundingClientRect().top,
-                    height: bg.parentElement!.getBoundingClientRect().height,
-                    color: getComputedStyle(bg).backgroundColor,
-                  }))
-                  .sort((a, b) => a.top - b.top)
-              : [],
+            shading: [...frame.querySelectorAll('.fc-non-business')]
+              .map((bg) => ({
+                top: bg.parentElement!.getBoundingClientRect().top,
+                height: bg.parentElement!.getBoundingClientRect().height,
+                color: getComputedStyle(bg).backgroundColor,
+              }))
+              .sort((a, b) => a.top - b.top),
+            boundaries: frame.querySelectorAll('.work-boundary').length,
           };
         };
-        const cell = document.querySelector('.fc-timeGridWeek-view')
-          ? '.fc-timegrid-col'
-          : '.fc-daygrid-day';
-        return [
-          ['.fc-col-header-cell', cell].map((selector) =>
-            select(`${selector}.fc-day-mon:not(.fc-day-today):not(.fc-day-other)`),
-          ),
-          ['.fc-col-header-cell', cell].map((selector) =>
-            select(`${selector}.fc-day-sat:not(.fc-day-today):not(.fc-day-other)`),
-          ),
-          ['.fc-col-header-cell', cell].map((selector) =>
-            select(`${selector}.fc-day-sun:not(.fc-day-today):not(.fc-day-other)`),
-          ),
-        ];
+        return {
+          mon: select('.fc-timegrid-col.fc-day-mon:not(.fc-day-other)'),
+          sat: select('.fc-timegrid-col.fc-day-sat:not(.fc-day-other)'),
+          sun: select('.fc-timegrid-col.fc-day-sun:not(.fc-day-other)'),
+        };
       });
-      expect(groups[1]).toEqual(groups[0]);
-      expect(groups[2]).toEqual(groups[0]);
-      if (view === 'week') expect(groups[0][1].shading).toHaveLength(3);
-      await page.screenshot({ path: `test-results/weekends-${view}-${theme}.png` });
-    }
-    await configure(page, { weekends: true });
-    await page.locator('[data-view=week]').click();
-    await page.screenshot({ path: `test-results/weekends-enabled-${theme}.png` });
+
+    // Default (weekendRest off): all 7 days share airy schedule shading and boundaries.
+    const defaultCols = await readCols();
+    expect(defaultCols.mon.shading).toHaveLength(3);
+    expect(defaultCols.sat.shading).toHaveLength(3);
+    expect(defaultCols.sun.shading).toHaveLength(3);
+    expect(defaultCols.mon.boundaries).toBe(4);
+    expect(defaultCols.sat.boundaries).toBe(4);
+    await page.screenshot({ path: `test-results/weekends-week-${theme}.png` });
+
+    // Check weekendRest -> Sat/Sun become full-day rest with 0 work/lunch boundaries.
+    await page.locator('[data-action=settings]').click();
+    await page.locator('[name=weekendRest]').check();
+    await page.locator('#settings-form button[type=submit]').click();
+    const restCols = await readCols();
+    expect(restCols.sat.shading).toHaveLength(1);
+    expect(restCols.sun.shading).toHaveLength(1);
+    expect(restCols.sat.boundaries).toBe(0);
+    expect(restCols.sun.boundaries).toBe(0);
+
+    // Uncheck restShading -> shading turns transparent while weekday boundaries stay visible.
+    await page.locator('[data-action=settings]').click();
+    await page.locator('[name=restShading]').uncheck();
+    await page.locator('#settings-form button[type=submit]').click();
+    const unshadedCols = await readCols();
+    expect(unshadedCols.mon.shading[0].color).toBe('rgba(0, 0, 0, 0)');
+    expect(unshadedCols.mon.boundaries).toBe(4);
+
     const after = await page.evaluate(() => window.__calendarDebug!.snapshot!());
     expect(after.tasks).toEqual(before.tasks);
     expect(after.globalConfig).toEqual(before.globalConfig);
   });
 }
 
-test('removing weekend shading does not enable weekend automatic placement', async ({
+test('dated untimed task on weekend appears in the all-day row without faking a time', async ({
   page,
 }) => {
   const saturday = await page.evaluate(() => {
@@ -275,14 +281,11 @@ test('removing weekend shading does not enable weekend automatic placement', asy
       timeEstimate: 0,
     });
   }, saturday);
-  await expect(page.locator('.tray-task[data-task=demo-17]')).toBeVisible();
-  expect(
-    await page.evaluate(() =>
-      window.__calendarDebug!.items().some((i) => i.id === 'demo-17'),
-    ),
-  ).toBe(false);
-  await configure(page, { weekends: true });
   await expect(page.locator('[data-item-id=demo-17]').first()).toBeVisible();
+  const entry = await page.evaluate(() =>
+    window.__calendarDebug!.items().find((i) => i.id === 'demo-17'),
+  );
+  expect(entry?.allDay).toBe(true);
   const task = await page.evaluate(() => window.__calendarDebug!.getTask('demo-17'));
   expect(task!.dueWithTime).toBeNull();
   expect(task!.timeEstimate).toBe(0);
