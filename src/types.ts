@@ -132,6 +132,8 @@ declare global {
       updateConfig?: (config: Record<string, unknown>) => Promise<void>;
       selectedTask?: () => string | null;
       mutateTask?: (id: string, updates: Partial<Task>) => Promise<void>;
+      addTask?: (input: Parameters<HostAPI['addTask']>[0]) => Promise<string>;
+      syncReads?: () => number;
     };
   }
 }

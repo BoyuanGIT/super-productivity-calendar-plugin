@@ -1,7 +1,7 @@
 {
   "id": "personal-calendar-workspace",
   "name": "日历 · Calendar",
-  "version": "0.2.15",
+  "version": "0.2.18",
   "manifestVersion": 1,
   "minSupVersion": "20.3.2",
   "description": "日、3 天、周、月日历，保留已完成任务，支持手机交互与空白休息时段压缩。 Calendar with day, three-day, week and month views, completed tasks, mobile controls and compact empty rest hours.",

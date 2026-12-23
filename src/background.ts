@@ -17,7 +17,7 @@ const report = (error: unknown) => {
   });
 };
 
-async function refresh(): Promise<void> {
+async function reloadLayouts(): Promise<void> {
   if (stopped) return;
   await store.load();
 }
@@ -27,6 +27,7 @@ function enqueue(operation: () => Promise<void>): void {
 }
 
 async function capture(task: Task, completed: boolean): Promise<void> {
+  if (stopped) return;
   await store.load();
   if (store.resolved().get(task.id)?.conflict) return;
   const snapshot = await api.getAppState();
@@ -78,7 +79,6 @@ async function capture(task: Task, completed: boolean): Promise<void> {
       return;
     await store.write(task.id, placement);
   }
-  await refresh();
 }
 
 const entryLabel = text(
@@ -103,27 +103,22 @@ api.registerHook(api.Hooks.TASK_COMPLETE, ({ task }) => {
 });
 api.registerHook(api.Hooks.TASK_UPDATE, ({ task, changes }) => {
   if (changes.isDone === true) return;
-  enqueue(async () => {
-    if ('dueDay' in changes || 'dueWithTime' in changes || 'timeEstimate' in changes)
-      await capture(task, false);
-    else await refresh();
-  });
+  if (!('dueDay' in changes || 'dueWithTime' in changes || 'timeEstimate' in changes))
+    return;
+  enqueue(() => capture(task, false));
 });
 api.registerHook(api.Hooks.TASK_DELETE, (payload) => {
   const { taskId, taskIds } = payload as { taskId?: string; taskIds?: string[] };
   enqueue(async () => {
+    if (stopped) return;
     await store.load();
     for (const id of taskIds || (taskId ? [taskId] : [])) {
       if (store.resolved().has(id)) await store.write(id, null);
     }
   });
 });
-api.registerHook(api.Hooks.DATA_CHANGED, () => enqueue(refresh));
-api.registerHook(api.Hooks.PERSISTED_DATA_CHANGED, () => enqueue(() => store.load()));
-api.registerHook(api.Hooks.DAY_CHANGE, () => {
-  enqueue(refresh);
-});
-api.onReady?.(() => enqueue(refresh));
+api.registerHook(api.Hooks.PERSISTED_DATA_CHANGED, () => enqueue(reloadLayouts));
+api.onReady?.(() => enqueue(reloadLayouts));
 api.onUnload?.(() => {
   stopped = true;
 });

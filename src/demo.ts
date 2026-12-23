@@ -191,6 +191,7 @@ export function createDemoAPI(): HostAPI {
   data.globalConfig ??= demoConfig();
   const hooks = new Map<string, Set<Handler>>();
   let currentTask: Task | null = null;
+  let syncReads = 0;
   const save = () => localStorage.setItem(KEY, JSON.stringify(data));
   const emit = (hook: string, payload?: unknown) => {
     for (const handler of hooks.get(hook) || []) queueMicrotask(() => handler(payload));
@@ -290,6 +291,11 @@ export function createDemoAPI(): HostAPI {
     async updateTask(id: string, updates: Partial<Task>) {
       const task = data.tasks.find((entry) => entry.id === id);
       if (!task) throw new Error('Task not found');
+      if (updates.projectId !== undefined && task.parentId) {
+        throw new Error(
+          'Subtasks cannot be moved directly. Move the parent task instead.',
+        );
+      }
       Object.assign(task, updates);
       if (updates.dueWithTime) task.dueDay = null;
       else if (updates.dueDay) task.dueWithTime = null;
@@ -323,7 +329,10 @@ export function createDemoAPI(): HostAPI {
       save();
       emit(PluginHooks.PERSISTED_DATA_CHANGED);
     },
-    loadSyncedData: async (key = '') => data.storage[key] || null,
+    loadSyncedData: async (key = '') => {
+      syncReads++;
+      return data.storage[key] || null;
+    },
     listSyncedDataKeys: async (prefix = '') =>
       Object.keys(data.storage)
         .filter((key) => key.startsWith(prefix))
@@ -398,6 +407,7 @@ export function createDemoAPI(): HostAPI {
       data.globalConfig = { ...data.globalConfig, ...config };
       changed();
     },
+    __syncReads: () => syncReads,
   };
   save();
   return api as unknown as HostAPI;

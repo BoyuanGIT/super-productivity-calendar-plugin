@@ -36,7 +36,13 @@ import {
 import { text, weekdayLabels, hostLanguage, type TextKey } from './i18n';
 import { INBOX_ID, TODAY_ID, readHostSchedule, withHostSchedule } from './host-settings';
 import { getActorId, LayoutStore } from './storage';
-import { datedTimeRange, endClock, layoutEventTimes, timeRange } from './event-times';
+import {
+  datedTimeRange,
+  endClock,
+  layoutEventTimes,
+  shiftedReminder,
+  timeRange,
+} from './event-times';
 import { readViewMode, saveViewMode, VIEW_TYPES } from './view-state';
 import {
   compressedMinutes,
@@ -45,6 +51,7 @@ import {
   readRestExpanded,
   REST_HEIGHT_RATIO,
   saveRestExpanded,
+  transitionLabelMinutes,
   type GridRow,
 } from './time-grid';
 import type {
@@ -93,6 +100,7 @@ async function main(): Promise<void> {
   let view: string = readViewMode(mobileSession);
   let restExpanded = readRestExpanded();
   let restSlots = new Set<number>();
+  let extraLabels = new Set<number>();
   let focusDay = today;
   let selectedTask: Task | undefined;
   let editorBase = '';
@@ -100,6 +108,7 @@ async function main(): Promise<void> {
   let started = false;
   let refreshing = false;
   let refreshAgain = false;
+  let layoutsDirty = false;
   let arranging = false;
   let externalGesture = false;
   let trackedId: string | null = null;
@@ -202,6 +211,7 @@ async function main(): Promise<void> {
     return JSON.stringify([
       task.dueDay ?? null,
       task.dueWithTime ?? null,
+      task.remindAt ?? null,
       task.timeEstimate,
       task.isDone,
       task.title,
@@ -372,7 +382,7 @@ async function main(): Promise<void> {
     slotMaxTime: '24:00:00',
     slotDuration: '00:30:00',
     snapDuration: '00:15:00',
-    slotLabelInterval: '01:00:00',
+    slotLabelInterval: '00:30:00',
     slotLabelFormat: { hour: '2-digit', minute: '2-digit', hour12: false },
     eventTimeFormat: { hour: '2-digit', minute: '2-digit', hour12: false },
     scrollTime: '08:00:00',
@@ -470,7 +480,6 @@ async function main(): Promise<void> {
           arranging = true;
         }
         if (info.event.extendedProps.boundary) {
-          info.el.classList.add('work-boundary');
           info.el.title = info.event.title;
           info.el.dataset.boundary = info.event.extendedProps.boundary;
         }
@@ -485,10 +494,6 @@ async function main(): Promise<void> {
       );
       info.el.tabIndex = 0;
       info.el.style.setProperty('--event-color', projectColor(item.projectId));
-      info.el.classList.toggle('done-event', item.done);
-      info.el.classList.toggle('preview-event', item.preview);
-      info.el.classList.toggle('auto-event', item.automatic);
-      info.el.classList.toggle('archive-event', item.archived);
       scheduleShapes();
       hydrateIcons();
     },
@@ -583,10 +588,12 @@ async function main(): Promise<void> {
         info.event.remove();
         if (!task) return;
         const start = info.event.start!;
-        if (info.event.allDay)
-          await host.updateTask(taskId, { dueDay: dayKey(start), dueWithTime: null });
-        else
-          await host.updateTask(taskId, { dueWithTime: start.getTime(), dueDay: null });
+        const updates: Partial<Task> = info.event.allDay
+          ? { dueDay: dayKey(start), dueWithTime: null }
+          : { dueWithTime: start.getTime(), dueDay: null };
+        const remindAt = shiftedReminder(task, updates.dueWithTime, updates.dueDay);
+        if (remindAt !== undefined) updates.remindAt = remindAt;
+        await host.updateTask(taskId, updates);
         toast(t('saved'));
       }),
   });
@@ -964,10 +971,11 @@ async function main(): Promise<void> {
     style.setProperty('--cw-grid-color', s.gridColor || 'var(--cw-grid-default)');
     style.setProperty('--cw-grid-width', `${s.gridWidth}px`);
     style.setProperty('--cw-grid-style', s.gridStyle);
-    style.setProperty(
-      '--cw-slot-height',
-      `${(s.gridMinutes / 30) * (s.density === 'compact' ? 44 : 64)}px`,
-    );
+    const slotHeightPx = (s.gridMinutes / 30) * (s.density === 'compact' ? 44 : 64);
+    style.setProperty('--cw-slot-height', `${slotHeightPx}px`);
+    extraLabels = restExpanded
+      ? new Set()
+      : transitionLabelMinutes(restSlots, s.gridMinutes, slotHeightPx);
     const schedule = snapshot
       ? readHostSchedule(snapshot.globalConfig)
       : readHostSchedule(undefined);
@@ -985,8 +993,10 @@ async function main(): Promise<void> {
     const restSig = restExpanded
       ? 'expanded'
       : [...restSlots].sort((a, b) => a - b).join(',');
+    const extraSig = [...extraLabels].sort((a, b) => a - b).join(',');
     const optionsSig = JSON.stringify([
       restSig,
+      extraSig,
       compactLayout(),
       view === 'dayGridMonth',
       s.weekStart,
@@ -998,18 +1008,40 @@ async function main(): Promise<void> {
     if (optionsSig !== lastOptionsSig) {
       lastOptionsSig = optionsSig;
       calendar.batchRendering(() => {
-        const slotClasses = ({ time }: { time?: { milliseconds: number } }) =>
-          time && !restExpanded && restSlots.has(time.milliseconds / MINUTE)
-            ? ['cw-compressed-slot']
-            : [];
-        calendar.setOption('slotLaneClassNames', slotClasses);
-        calendar.setOption('slotLabelClassNames', slotClasses);
+        const slotLaneClasses = ({ time }: { time?: { milliseconds: number } }) => {
+          if (!time) return [];
+          const minute = time.milliseconds / MINUTE;
+          const classes: string[] = [];
+          if (minute % 60 !== 0) classes.push('fc-timegrid-slot-minor');
+          if (!restExpanded && restSlots.has(minute)) classes.push('cw-compressed-slot');
+          return classes;
+        };
+        const slotLabelClasses = ({ time }: { time?: { milliseconds: number } }) => {
+          if (!time) return [];
+          const minute = time.milliseconds / MINUTE;
+          const classes: string[] = [];
+          if (minute % 60 !== 0 && !extraLabels.has(minute))
+            classes.push('fc-timegrid-slot-minor');
+          if (!restExpanded && restSlots.has(minute)) classes.push('cw-compressed-slot');
+          return classes;
+        };
+        calendar.setOption('slotLaneClassNames', slotLaneClasses);
+        calendar.setOption('slotLabelClassNames', slotLabelClasses);
+        calendar.setOption(
+          'slotLabelContent',
+          ({ time, text }: { time?: { milliseconds: number }; text: string }) => {
+            if (!time) return text;
+            const minute = time.milliseconds / MINUTE;
+            return minute % 60 === 0 || extraLabels.has(minute) ? text : '';
+          },
+        );
         calendar.setOption('dayMaxEvents', compactLayout() ? 2 : 4);
         calendar.setOption('selectable', !(compactLayout() && view === 'dayGridMonth'));
         calendar.setOption('firstDay', s.weekStart);
         calendar.setOption('locale', s.language === 'zh' ? 'zh-cn' : 'en');
         calendar.setOption('snapDuration', { minutes: s.snapMinutes });
         calendar.setOption('slotDuration', { minutes: s.gridMinutes });
+        calendar.setOption('slotLabelInterval', { minutes: s.gridMinutes });
         calendar.setOption('allDayText', t('historyWithoutPosition'));
         calendar.setOption(
           'businessHours',
@@ -1112,6 +1144,12 @@ async function main(): Promise<void> {
             start: item.start,
             end: item.end,
             allDay: item.allDay,
+            classNames: [
+              ...(item.done ? ['done-event'] : []),
+              ...(item.preview ? ['preview-event'] : []),
+              ...(item.automatic ? ['auto-event'] : []),
+              ...(item.archived ? ['archive-event'] : []),
+            ],
             editable: !item.done && !item.archived && !item.preview,
             startEditable: !item.done && !item.archived && !item.preview,
             durationEditable: !item.done && !item.archived && !item.preview,
@@ -1146,8 +1184,9 @@ async function main(): Promise<void> {
     );
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(reloadLayouts = false): Promise<void> {
     if (!started) return;
+    if (reloadLayouts) layoutsDirty = true;
     if (refreshing || arranging) {
       refreshAgain = true;
       return;
@@ -1155,7 +1194,10 @@ async function main(): Promise<void> {
     refreshing = true;
     try {
       const hadSnapshot = !!snapshot;
-      await store.load();
+      if (layoutsDirty) {
+        layoutsDirty = false;
+        await store.load();
+      }
       if (store.settings.followHostLanguage) store.settings.language = nativeLanguage;
       const [state, archived, dayContext] = await Promise.all([
         host.getAppState(),
@@ -1207,7 +1249,8 @@ async function main(): Promise<void> {
     }
   }
 
-  function queueRefresh(): void {
+  function queueRefresh(reloadLayouts = false): void {
+    if (reloadLayouts) layoutsDirty = true;
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => void refresh(), 120);
   }
@@ -1291,6 +1334,7 @@ async function main(): Promise<void> {
         start: atTime(day, time),
         end: atTime(day, time) + MINUTE,
         display: 'background',
+        classNames: ['work-boundary'],
         editable: false,
         extendedProps: { boundary: key },
       })),
@@ -1445,6 +1489,8 @@ async function main(): Promise<void> {
         if (resized)
           updates.timeEstimate = Math.max(MINUTE, event.end!.getTime() - start);
       }
+      const remindAt = shiftedReminder(current, updates.dueWithTime, updates.dueDay);
+      if (remindAt !== undefined) updates.remindAt = remindAt;
       await host.updateTask(current.id, updates);
       // Canonical task fields win; the layout record is supplementary, not a transaction.
       await store.load();
@@ -1807,17 +1853,22 @@ async function main(): Promise<void> {
         ...(selectedTask?.tagIds.includes(TODAY_ID) ? [TODAY_ID] : []),
       ]),
     ];
+    let reminderStays = false;
     if (selectedTask) {
       const current = await ensureCurrent(selectedTask);
+      const nextDueDay = timestamp ? null : date || null;
       const updates: Partial<Task> = {
         title,
         notes,
         timeEstimate: estimate * MINUTE,
-        dueDay: timestamp ? null : date || null,
+        dueDay: nextDueDay,
         dueWithTime: timestamp,
-        projectId,
         tagIds,
       };
+      if (!current.parentId) updates.projectId = projectId;
+      const remindAt = shiftedReminder(current, timestamp, nextDueDay);
+      if (remindAt !== undefined) updates.remindAt = remindAt;
+      reminderStays = !timestamp && !nextDueDay && typeof current.remindAt === 'number';
       await host.updateTask(current.id, updates, { isIgnoreShortSyntax: true });
     } else {
       const id = await host.addTask({
@@ -1837,7 +1888,7 @@ async function main(): Promise<void> {
       }
     }
     element<HTMLDialogElement>('task-dialog').close();
-    toast(t('saved'));
+    toast(t(reminderStays ? 'savedReminderStays' : 'saved'));
   }
 
   async function captureVisible(task: Task): Promise<void> {
@@ -2098,7 +2149,7 @@ async function main(): Promise<void> {
       return;
     }
     if (archive.has(task.id)) return;
-    await ensureCurrent(task, base);
+    const current = await ensureCurrent(task, base);
     if (action === 'complete') {
       if (!task.isDone) await captureVisible(task);
       await host.updateTask(task.id, { isDone: !task.isDone });
@@ -2113,6 +2164,7 @@ async function main(): Promise<void> {
     if (action === 'unschedule') {
       await host.updateTask(task.id, { dueDay: null, dueWithTime: null });
       await store.write(task.id, null);
+      if (typeof current.remindAt === 'number') toast(t('unscheduledReminderStays'));
     }
     if (action === 'track') {
       if (trackedId === task.id) {
@@ -2427,7 +2479,7 @@ async function main(): Promise<void> {
       miniMonth = dayKey(date);
       renderMini();
     }
-    if (action === 'refresh') void refresh();
+    if (action === 'refresh') void refresh(true);
     if (action === 'settings') openSettings();
     if (action === 'series')
       openSeries(
@@ -2639,17 +2691,14 @@ async function main(): Promise<void> {
     calendar.render();
     started = true;
     await refresh();
-    for (const hook of [
-      host.Hooks.DATA_CHANGED,
-      host.Hooks.PERSISTED_DATA_CHANGED,
-      host.Hooks.DAY_CHANGE,
-    ])
-      host.registerHook(hook, queueRefresh);
+    for (const hook of [host.Hooks.DATA_CHANGED, host.Hooks.DAY_CHANGE])
+      host.registerHook(hook, () => queueRefresh(false));
+    host.registerHook(host.Hooks.PERSISTED_DATA_CHANGED, () => queueRefresh(true));
     host.registerHook(host.Hooks.LANGUAGE_CHANGE, (payload) => {
       nativeLanguage = hostLanguage(payload.newLanguage || payload.code);
-      queueRefresh();
+      queueRefresh(false);
     });
-    host.registerHook(host.Hooks.PROJECT_LIST_UPDATE, queueRefresh);
+    host.registerHook(host.Hooks.PROJECT_LIST_UPDATE, () => queueRefresh(false));
     host.registerHook(host.Hooks.CURRENT_TASK_CHANGE, ({ current }) => {
       trackedId = current?.id || null;
     });
@@ -3034,6 +3083,8 @@ async function main(): Promise<void> {
         ).__updateConfig,
         selectedTask: () => selectedNativeTask,
         mutateTask: (id, updates) => host.updateTask(id, updates),
+        addTask: (input) => host.addTask(input),
+        syncReads: (host as HostAPI & { __syncReads: () => number }).__syncReads,
       };
     }
   }

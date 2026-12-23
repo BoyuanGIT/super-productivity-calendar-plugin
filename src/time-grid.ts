@@ -4,6 +4,7 @@ import type { CalendarItem } from './types';
 
 export const REST_HEIGHT_RATIO = 0.25;
 export const REST_EXPANDED_KEY = 'calendar-workspace:rest-expanded:v1';
+export const MIN_LABEL_GAP_PX = 10;
 
 export interface GridRow {
   minute: number;
@@ -62,18 +63,54 @@ export function compressedMinutes(
   });
   for (let minute = 0; minute < 1440; minute += gridMinutes) {
     const end = Math.min(1440, minute + gridMinutes);
-    const blockStart = Math.floor(minute / 60) * 60;
-    const blockEnd = Math.min(1440, Math.ceil(end / 60) * 60);
-    const activeStart = Math.max(blockStart, workStart);
-    const activeEnd = Math.min(blockEnd, workEnd);
-    const hasWork =
-      activeEnd > activeStart &&
-      !(schedule.lunchEnabled && activeStart >= lunchStart && activeEnd <= lunchEnd);
+    const inWork = minute < workEnd && end > workStart;
+    const inLunch = schedule.lunchEnabled && minute >= lunchStart && end <= lunchEnd;
     if (
-      !hasWork &&
-      !occupied.some((item) => item.start < blockEnd && item.end > blockStart)
+      (!inWork || inLunch) &&
+      !occupied.some((item) => item.start < end && item.end > minute)
     )
       result.add(minute);
+  }
+  return result;
+}
+
+export function transitionLabelMinutes(
+  compressed: ReadonlySet<number>,
+  gridMinutes: number,
+  slotHeightPx: number,
+): Set<number> {
+  const result = new Set<number>();
+  if (
+    !compressed.size ||
+    !Number.isFinite(gridMinutes) ||
+    gridMinutes <= 0 ||
+    gridMinutes >= 60 ||
+    !Number.isFinite(slotHeightPx) ||
+    slotHeightPx <= 0
+  )
+    return result;
+  const spanHeight = (from: number, to: number): number => {
+    let height = 0;
+    for (let m = from; m < to; m += gridMinutes) {
+      height += compressed.has(m) ? slotHeightPx * REST_HEIGHT_RATIO : slotHeightPx;
+    }
+    return height;
+  };
+  let lastLabelMinute = 0;
+  for (let minute = gridMinutes; minute < 1440; minute += gridMinutes) {
+    if (minute % 60 === 0) {
+      lastLabelMinute = minute;
+      continue;
+    }
+    if (compressed.has(minute - gridMinutes) === compressed.has(minute)) continue;
+    const nextHour = Math.min(1440, Math.ceil(minute / 60) * 60);
+    if (
+      spanHeight(lastLabelMinute, minute) >= MIN_LABEL_GAP_PX &&
+      (nextHour >= 1440 || spanHeight(minute, nextHour) >= MIN_LABEL_GAP_PX)
+    ) {
+      result.add(minute);
+      lastLabelMinute = minute;
+    }
   }
   return result;
 }

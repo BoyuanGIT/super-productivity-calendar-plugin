@@ -140,6 +140,9 @@ const en = {
   showPreviews: 'Show recurring previews',
   showHistory: 'Include archived tasks',
   saved: 'Saved',
+  savedReminderStays: 'Saved. The existing reminder stays set—clear it in task details.',
+  unscheduledReminderStays:
+    'Schedule removed. The existing reminder stays set—clear it in task details.',
   syncRequested: 'Sync requested',
   arranging: 'Arranging tasks',
   arranged: 'Task positions updated',
@@ -297,6 +300,8 @@ const zh: typeof en = {
   showPreviews: '显示重复任务预览',
   showHistory: '包含归档任务',
   saved: '已保存',
+  savedReminderStays: '已保存，原有提醒仍保留，请在任务详情中清除。',
+  unscheduledReminderStays: '已取消排期，原有提醒仍保留，请在任务详情中清除。',
   syncRequested: '已请求同步',
   arranging: '正在排布',
   arranged: '已更新任务位置',

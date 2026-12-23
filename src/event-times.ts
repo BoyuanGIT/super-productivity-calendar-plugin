@@ -1,4 +1,32 @@
-import { clockTime, DAY, dayKey } from './dates';
+import { atTime, clockTime, DAY, dayKey } from './dates';
+import type { Task } from './types';
+
+export function shiftedReminder(
+  task: Pick<Task, 'dueWithTime' | 'dueDay' | 'remindAt'>,
+  nextDueWithTime: number | null | undefined,
+  nextDueDay: string | null | undefined,
+): number | undefined {
+  if (typeof task.remindAt !== 'number' || !Number.isFinite(task.remindAt))
+    return undefined;
+  if (typeof nextDueWithTime === 'number' && Number.isFinite(nextDueWithTime)) {
+    if (typeof task.dueWithTime === 'number' && Number.isFinite(task.dueWithTime)) {
+      return nextDueWithTime === task.dueWithTime
+        ? undefined
+        : task.remindAt + (nextDueWithTime - task.dueWithTime);
+    }
+    return nextDueWithTime;
+  }
+  if (nextDueDay) {
+    const oldDay =
+      typeof task.dueWithTime === 'number' && Number.isFinite(task.dueWithTime)
+        ? dayKey(task.dueWithTime)
+        : task.dueDay || null;
+    if (oldDay && oldDay !== nextDueDay) {
+      return task.remindAt + (atTime(nextDueDay, '00:00') - atTime(oldDay, '00:00'));
+    }
+  }
+  return undefined;
+}
 
 export function endClock(start: number, end: number): string {
   const calendarDay = (value: number) => {

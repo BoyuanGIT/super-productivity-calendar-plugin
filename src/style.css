@@ -14,7 +14,9 @@
   --fc-page-bg-color: var(--cw-bg);
   --fc-neutral-bg-color: var(--cw-sidebar);
   --fc-today-bg-color: #23867405;
-  --fc-non-business-color: #aeb9c122;
+  --fc-non-business-color: #9aa7b22e;
+  --fc-bg-event-color: transparent;
+  --fc-bg-event-opacity: 1;
   --fc-now-indicator-color: var(--cw-brand);
 }
 :root[data-theme='dark'] {
@@ -29,6 +31,7 @@
   --cw-brand-soft: #263e37;
   --cw-danger: #ef8894;
   --cw-shadow: 0 14px 50px #0006;
+  --fc-non-business-color: #0b0d0f52;
 }
 * {
   box-sizing: border-box;
